@@ -1,11 +1,13 @@
-// atm.c - see atm.h. The playroutine below follows ATMlibimpl.h (T-arg/ATMlib) line by line, with the features
-// Blob Attack's songs use (volume, volume slide, arpeggio, tempo, calls/repeats, stop, sound effects).
+// atm.c - see atm.h. The playroutine below follows ATMlibimpl.h (T-arg/ATMlib) line by line, compiled with
+// Blob Attack's ATMconfig.h: volume, volume slide, arpeggio, transposition, tempo, stop and sound effects are
+// on; frequency slide, noise retrigger, tremolo, vibrato, glissando, note cut, cue and goto-advanced are off
+// (their commands do nothing and read no parameters, exactly like the Arduboy build).
 #include "atm.h"
 #include <c64/sid.h>
 #include <c64/cia.h>
 #include <string.h>
 
-#define ATM_STACK_DEPTH 3
+#define ATM_STACK_DEPTH 7                                  // as ATMlib (the title song nests 4 deep)
 
 typedef struct {
   const unsigned char *ptr;
@@ -27,6 +29,7 @@ typedef struct {
   unsigned char arpTiming;
   unsigned char arpCount;
   unsigned char reCount;
+  signed char transConfig;
   unsigned char trig;                                      // C64: a note started this tick (re-gate the SID voice)
 } ch_t;
 
@@ -42,7 +45,7 @@ static const unsigned char *trackList;
 static const unsigned char *trackBase;
 volatile unsigned char atm_timerRunning;
 
-// the oscillators as ATMlib leaves them after a tick: frequency (Hz * 4) and volume 0..63
+// the oscillators as ATMlib leaves them after a tick: frequency (ATMlib units) and volume 0..63
 static unsigned int oscFreq[4];
 static unsigned char oscVol[4];
 static unsigned char oscTrig[4];
@@ -57,7 +60,8 @@ static const unsigned int noteTable[64] = {
   8372, 8870, 9397,
 };
 
-static unsigned int noteFreq(unsigned char n) { return n < 64 ? noteTable[n] : 0; }
+// Blob Attack compiles octaves 6 and 7 out (ATM_OCTAVE_6/7 = 0): notes above 48 are silent, as on the Arduboy
+static unsigned int noteFreq(unsigned char n) { return (n >= 1 && n <= 48) ? noteTable[n] : 0; }
 
 static unsigned int read_vle(const unsigned char **pp) {
   unsigned int q = 0; unsigned char d;
@@ -98,12 +102,19 @@ void atm_init(void) {
   memset(channel, 0, sizeof(channel));
 }
 
-static void voiceOut(unsigned char v, unsigned char wave, unsigned int freq, unsigned char vol, unsigned char trig) {
-  unsigned char lvl = (vol + 2) >> 2;                      // ATMlib 0..63 -> SID sustain 0..15
-  if (lvl > 15) lvl = 15;
-  // SID frequency = Hz * 17.028 (PAL); ATMlib freq = Hz * 4, so * 4.257 = * 4 + / 4 + / 128
-  unsigned int f = (freq << 2) + (freq >> 2) + (freq >> 7);
-  if (wave == 0x80) f = 0x4800;                            // noise: a bright hiss, like the Arduboy's LFSR
+// Arduboy loudness -> SID sustain level. The Arduboy adds +-vol for pulse, square and noise and +-vol/2 for the saw;
+// the SID plays every waveform at full swing, so the level follows the Arduboy's amplitude: 63 -> 15.
+static const unsigned char level[64] = {
+  0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7, 7,
+  8, 8, 8, 8, 9, 9, 9, 9, 10, 10, 10, 10, 11, 11, 11, 11, 12, 12, 12, 12, 13, 13, 13, 13, 14, 14, 14, 14, 15, 15, 15, 15,
+};
+
+static void voiceOut(unsigned char v, unsigned char wave, unsigned int freq, unsigned char amp, unsigned char trig) {
+  unsigned char lvl = level[amp & 63];
+  // Arduboy: 15686 samples per second (Timer 4, phase-correct PWM, every 2nd overflow), phase += freq per sample,
+  // so the tone is freq * 15686 / 65536 Hz. SID (PAL): register = Hz * 16.7772 / 0.9852 -> freq * 4.0766
+  unsigned int f = (freq << 2) + (freq >> 4) + (freq >> 7);
+  if (wave == 0x80) f = 0x4000;                            // noise: the Arduboy's LFSR runs at 15.7 kHz, so does this
   sid.voices[v].freq = f;
   if (lvl == 0 || freq == 0) {
     if (vGate[v]) { sid.voices[v].ctrl = wave; vGate[v] = 0; }
@@ -120,11 +131,15 @@ static void voiceOut(unsigned char v, unsigned char wave, unsigned int freq, uns
   vWave[v] = wave;
 }
 
+// four ATMlib channels on three SID voices:
+//   voice 1 = CH0 (pulse 25 %), voice 3 = CH2 (saw), voice 2 = CH1 (square) or, while it sounds, CH3 (noise).
+// CH1 is silent most of the time, so the drums nearly always find voice 2 free; when both sound, the louder wins.
 static void sidOut(void) {
   voiceOut(0, 0x40, oscFreq[0], oscVol[0], oscTrig[0]);
-  voiceOut(1, 0x40, oscFreq[1], oscVol[1], oscTrig[1]);
-  if (oscVol[3]) voiceOut(2, 0x80, 1, oscVol[3], oscTrig[3]);
-  else voiceOut(2, 0x20, oscFreq[2], oscVol[2], oscTrig[2] | oscTrig[3]);
+  unsigned char a1 = oscFreq[1] ? oscVol[1] : 0;
+  if (oscVol[3] && oscVol[3] >= a1) voiceOut(1, 0x80, 1, oscVol[3], oscTrig[3]);
+  else voiceOut(1, 0x40, oscFreq[1], oscVol[1], oscTrig[1]);
+  voiceOut(2, 0x20, oscFreq[2], oscVol[2] >> 1, oscTrig[2]);
   oscTrig[0] = oscTrig[1] = oscTrig[2] = oscTrig[3] = 0;
 }
 
@@ -215,7 +230,7 @@ void atm_tick(void) {
           else arpNote += (ch->arpNotes >> 4);
         }
         if ((ch->arpCount & 0xE0) == 0x40) arpNote += (ch->arpNotes & 0x0F);
-        ch->freq = noteFreq(arpNote);
+        ch->freq = noteFreq(arpNote + ch->transConfig);
       }
     }
 
@@ -226,6 +241,7 @@ void atm_tick(void) {
         unsigned char cmd = *ch->ptr++;
         if (cmd < 64) {                                    // NOTE ON / OFF
           ch->note = cmd;
+          if (cmd) ch->note = (unsigned char)(cmd + ch->transConfig);
           ch->freq = noteFreq(ch->note);
           if (!ch->volFreConfig) ch->vol = ch->reCount;
           if (ch->arpTiming & 0x20) ch->arpCount = 0;
@@ -233,25 +249,16 @@ void atm_tick(void) {
         } else if (cmd < 160) {
           switch (cmd - 64) {
             case 0: ch->vol = *ch->ptr++; ch->reCount = ch->vol; break;
-            case 1: case 4: ch->volFreSlide = (signed char)*ch->ptr++; ch->volFreConfig = (cmd - 64) == 1 ? 0x00 : 0x40; break;
-            case 2: case 5: ch->volFreSlide = (signed char)*ch->ptr++; ch->volFreConfig = *ch->ptr++; if ((cmd - 64) == 5) ch->volFreConfig |= 0x40; break;
-            case 3: case 6: ch->volFreSlide = 0; break;
+            case 1: ch->volFreSlide = (signed char)*ch->ptr++; ch->volFreConfig = 0x00; break;
+            case 2: ch->volFreSlide = (signed char)*ch->ptr++; ch->volFreConfig = *ch->ptr++; break;
+            case 3: ch->volFreSlide = 0; break;
             case 7: ch->arpNotes = *ch->ptr++; ch->arpTiming = *ch->ptr++; break;
             case 8: ch->arpNotes = 0; break;
-            case 9: ch->ptr++; break;                      // noise retrigger: not used by Blob Attack
-            case 10: break;
-            case 11: case 12: ch->ptr++; break;            // transposition: not used
-            case 13: break;
-            case 14: case 16: ch->ptr += 2; break;         // tremolo / vibrato: not used
-            case 15: case 17: break;
-            case 18: ch->ptr++; break;                     // glissando: not used
-            case 19: break;
-            case 20: ch->arpNotes = 0xFF; ch->arpTiming = *ch->ptr++; break;
-            case 21: ch->arpNotes = 0; break;
-            case 23: ch->ptr++; break;                     // cue
+            case 11: ch->transConfig += (signed char)*ch->ptr++; break;
+            case 12: ch->transConfig = (signed char)*ch->ptr++; break;
+            case 13: ch->transConfig = 0; break;
             case 92: tickRate += *ch->ptr++; setTimer(); break;
             case 93: tickRate = *ch->ptr++; setTimer(); break;
-            case 94: for (unsigned char i = 0; i < 4; i++) channel[i].repeatPoint = *ch->ptr++; break;
             case 95:                                       // stop channel
               if (pass) {
                 ch->vol = 0; ch->delay = 0xFFFF;
@@ -272,10 +279,14 @@ void atm_tick(void) {
           unsigned char new_counter = cmd == 252 ? 0 : *ch->ptr++;
           unsigned char new_track = *ch->ptr++;
           if (new_track != ch->track) {
-            ch->stackCounter[ch->stackIndex] = ch->counter;
-            ch->stackTrack[ch->stackIndex] = ch->track;
-            ch->stackPointer[ch->stackIndex] = ch->ptr - trackBase;
-            ch->stackIndex++;
+            // stack push (written with plain temporaries: Oscar64 stored a wrong return offset for the
+            // one-line form, which sent the bass into the chord track after its first RETURN)
+            unsigned char si = ch->stackIndex;
+            unsigned int off = (unsigned int)ch->ptr - (unsigned int)trackBase;
+            ch->stackCounter[si] = ch->counter;
+            ch->stackTrack[si] = ch->track;
+            ch->stackPointer[si] = off;
+            ch->stackIndex = si + 1;
             ch->track = new_track;
           }
           ch->counter = new_counter;
@@ -285,10 +296,11 @@ void atm_tick(void) {
             if (ch->counter) ch->counter--;
             ch->ptr = getTrackPointer(ch->track);
           } else {
-            ch->stackIndex--;
-            ch->ptr = ch->stackPointer[ch->stackIndex] + trackBase;
-            ch->counter = ch->stackCounter[ch->stackIndex];
-            ch->track = ch->stackTrack[ch->stackIndex];
+            unsigned char si = ch->stackIndex - 1;
+            ch->stackIndex = si;
+            ch->ptr = trackBase + ch->stackPointer[si];
+            ch->counter = ch->stackCounter[si];
+            ch->track = ch->stackTrack[si];
           }
         }
       } while (ch->delay == 0);
@@ -313,7 +325,9 @@ void atm_tick(void) {
         memset(channel, 0, sizeof(channel));
         for (unsigned char k = 0; k < 4; k++) oscVol[k] = 0;
         stopTimer();
-      }
+        sidOut();
+        return;                                            // the Arduboy reads on from flash address 0 here (silently);
+      }                                                    // on the C64 that would be the zero page, so stop now
     }
   }
   sidOut();

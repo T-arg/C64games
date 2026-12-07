@@ -5,11 +5,12 @@
 // four ATMlib channels are written to the SID's three voices:
 //
 //   ATMlib CH0 pulse (25 %)  -> SID voice 1, pulse $400
-//   ATMlib CH1 square        -> SID voice 2, pulse $800
-//   ATMlib CH2 saw           -> SID voice 3, sawtooth      } voice 3 is shared: while the noise channel sounds,
-//   ATMlib CH3 noise         -> SID voice 3, noise         } it plays the noise (drums win over the bass)
+//   ATMlib CH1 square        -> SID voice 2, pulse $800    } voice 2 is shared: CH1 is silent most of the time,
+//   ATMlib CH3 noise         -> SID voice 2, noise         } so the drums play there; if both sound, the louder wins
+//   ATMlib CH2 saw           -> SID voice 3, sawtooth (the bass never drops out)
 //
-// ATMlib volume (0..63 per channel) becomes the SID envelope's sustain level; a new note re-gates the voice.
+// ATMlib volume becomes the SID envelope's sustain level, scaled to the Arduboy's amplitude (the saw plays at half
+// amplitude there); a new note re-gates the voice. Pitch follows the Arduboy's 15686 Hz mixer exactly.
 // The playroutine runs in the CIA 1 timer A interrupt, at the song tempo in ticks per second (like the Arduboy).
 #ifndef ATM_H
 #define ATM_H

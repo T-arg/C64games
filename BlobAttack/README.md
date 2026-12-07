@@ -33,10 +33,11 @@ The menus work the same as on the Arduboy: PLAY, INFO, CONF (music and sound eff
 - The pit uses big 16 × 16 blocks, each blob in its own colour. The falling blobs and the SPEED UP and CHAIN texts are hardware sprites.
 - The elf panel, the menus and the title screen are the original pictures at double size.
 - The game runs at the Arduboy's 60 steps per second on the 50 Hz PAL C64 (6 game steps every 5 frames).
-- The music and sound effects are the original ATMlib songs, played by a small ATM player on the SID:
-  - voice 1 plays the pulse channel
-  - voice 2 plays the square channel
-  - voice 3 plays the saw channel, or the noise channel when that one is active
+- The music and sound effects are the original ATMlib songs. A port of the ATMlib player runs them on the SID and gives the same notes, volumes and timing as the Arduboy, tick for tick:
+  - voice 1 plays the pulse channel (the lead)
+  - voice 2 plays the square channel (the chords), or the noise channel (the drums) while it sounds
+  - voice 3 plays the saw channel (the bass)
+  - the levels follow the Arduboy's mix, and the pitch follows its 15686 Hz sound routine
 
 ## Build it yourself
 

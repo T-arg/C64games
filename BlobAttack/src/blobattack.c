@@ -219,22 +219,28 @@ static void surfDirty(Surf *s, int y0, int y1) {
 static void surfClear(Surf *s) { memset(s->buf, 0, s->bw * s->h); surfDirty(s, 0, s->h - 1); }
 static void surfForget(Surf *s) { memset(s->prev, 0, s->bw * s->h); }   // the bitmap under it was cleared
 
-// write the changed bytes of the dirty rows to the bitmap, 2x
+// write the changed bytes of the dirty rows to the bitmap, 2x. Byte offsets (o, a multiple of 16 below 256) keep the
+// inner loop on the 6502's (zp),y addressing.
 static void surfFlush(Surf *s) {
   if (s->y0 > s->y1) return;
-  for (byte y = s->y0; y <= s->y1; y++) {
-    unsigned int py = s->oy + 2 * y;
-    byte *a = BITMAP + (py >> 3) * 320 + s->ox + (py & 7);
-    byte *p = s->buf + y * s->bw, *q = s->prev + y * s->bw;
-    for (byte bx = 0; bx < s->bw; bx++) {
+  byte bw = s->bw, y1 = s->y1;
+  unsigned int py = s->oy + 2 * s->y0;
+  byte *p = s->buf + s->y0 * bw, *q = s->prev + s->y0 * bw;
+  byte *a = BITMAP + (py >> 3) * 320 + s->ox + (py & 7);
+  for (byte y = s->y0; y <= y1; y++) {
+    byte o = 0;
+    for (byte bx = 0; bx < bw; bx++) {
       byte v = p[bx];
       if (v != q[bx]) {
         q[bx] = v;
         byte l = dbl[v >> 4], r = dbl[v & 15];
-        a[0] = l; a[1] = l; a[8] = r; a[9] = r;
+        a[o] = l; a[o + 1] = l; a[o + 8] = r; a[o + 9] = r;
       }
-      a += 16;
+      o += 16;
     }
+    p += bw; q += bw;
+    a += 2;                                                // two bitmap rows down
+    if (((unsigned int)a & 7) == 0) a += 320 - 8;          // into the next character row
   }
   s->y0 = 255; s->y1 = 0;
 }
@@ -244,38 +250,63 @@ static void surfFlush(Surf *s) {
 #define M_PLUS 2
 #define M_OVER 3
 // Arduboy2 Sprites on a surface: drawSelfMasked / drawErase / drawPlusMask / drawOverwrite
+// Clipping is worked out once per call; each row is shifted into rowD / rowM, then one tight loop per mode.
+static byte rowD[33], rowM[33], rowTmp[32];
+// dst[0..bw] = src[0..bw-1] shifted right by sh bits (1..7). A shift by a variable count is a loop on the 6502,
+// so every count gets its own loop with constant shifts.
+#define SHIFT_CASE(S) case S: for (byte c = 0; c < bw; c++) { byte v = src[c]; dst[c] = (byte)(p << (8 - S)) | (byte)(v >> S); p = v; } \
+                              dst[bw] = (byte)(p << (8 - S)); break;
+static void shiftRow(const byte *src, byte *dst, byte bw, byte sh) {
+  byte p = 0;
+  switch (sh) {
+    SHIFT_CASE(1) SHIFT_CASE(2) SHIFT_CASE(3) SHIFT_CASE(4) SHIFT_CASE(5) SHIFT_CASE(6) SHIFT_CASE(7)
+  }
+}
 static void blit(Surf *s, const Img *im, byte fr, int x, int y, byte mode) {
-  byte bw = im->bw, h = im->h;
-  const byte *d = im->data + (unsigned)fr * bw * h;
-  const byte *m = (const byte *)0;
-  if (im->mask) m = im->mask + (unsigned)fr * bw * h;
+  byte bw = im->bw, h = im->h, sbw = s->bw;
+  unsigned int fsz = (unsigned int)bw * h;
+  const byte *d = im->data + fr * fsz;
+  const byte *m = im->mask ? im->mask + fr * fsz : (const byte *)0;
+  // rows
+  byte r0 = 0, r1 = h;
+  if (y < 0) { if (-y >= h) return; r0 = (byte)-y; }
+  if (y + h > s->h) { if (y >= s->h) return; r1 = (byte)(s->h - y); }
+  // columns of the output (one more than the picture when it is not on a byte boundary)
   byte sh = x & 7;
   int bx0 = x >> 3;
+  byte n = sh ? bw + 1 : bw;
+  byte c0 = 0, c1 = n;
+  if (bx0 < 0) { if (-bx0 >= n) return; c0 = (byte)-bx0; }
+  if (bx0 + n > sbw) { if (bx0 >= sbw) return; c1 = (byte)(sbw - bx0); }
   byte lastMask = (im->w & 7) ? (byte)(0xFF << (8 - (im->w & 7))) : 0xFF;
-  surfDirty(s, y, y + h - 1);
-  for (byte r = 0; r < h; r++, d += bw) {
-    int yy = y + r;
-    if (yy < 0 || yy >= s->h) { if (m) m += bw; continue; }
-    byte *row = s->buf + yy * s->bw;
-    byte pd = 0, pm = 0;
-    for (byte c = 0; c <= bw; c++) {
-      byte dv = c < bw ? d[c] : 0;
-      byte mv;
-      if (m) mv = c < bw ? m[c] : 0;
-      else mv = c < bw ? (c == bw - 1 ? lastMask : 0xFF) : 0;
-      byte od = (byte)((pd << (8 - sh)) | (dv >> sh));
-      byte om = (byte)((pm << (8 - sh)) | (mv >> sh));
-      if (sh == 0) { od = dv; om = mv; }
-      pd = dv; pm = mv;
-      int ix = bx0 + c;
-      if (ix >= 0 && ix < s->bw) {
-        byte *t = row + ix;
-        if (mode == M_SELF) *t |= od;
-        else if (mode == M_ERASE) *t &= (byte)~od;
-        else *t = (byte)((*t & ~om) | (od & om));
+  bool needM = mode >= M_PLUS;
+  surfDirty(s, y + r0, y + r1 - 1);
+  d += r0 * bw;
+  if (m) m += r0 * bw;
+  byte *t = s->buf + (y + r0) * sbw + bx0;
+  for (byte r = r0; r < r1; r++) {
+    // the row, shifted right by sh
+    if (sh == 0) {
+      for (byte c = 0; c < bw; c++) rowD[c] = d[c];
+      if (needM) {
+        if (m) for (byte c = 0; c < bw; c++) rowM[c] = m[c];
+        else { for (byte c = 0; c < bw; c++) rowM[c] = 0xFF; rowM[bw - 1] = lastMask; }
+      }
+    } else {
+      shiftRow(d, rowD, bw, sh);
+      if (needM) {
+        if (m) shiftRow(m, rowM, bw, sh);
+        else { for (byte c = 0; c < bw; c++) rowTmp[c] = 0xFF; rowTmp[bw - 1] = lastMask; shiftRow(rowTmp, rowM, bw, sh); }
       }
     }
+    switch (mode) {
+      case M_SELF: for (byte c = c0; c < c1; c++) t[c] |= rowD[c]; break;
+      case M_ERASE: for (byte c = c0; c < c1; c++) t[c] &= (byte)~rowD[c]; break;
+      default: for (byte c = c0; c < c1; c++) t[c] = (byte)((t[c] & ~rowM[c]) | (rowD[c] & rowM[c])); break;
+    }
+    d += bw;
     if (m) m += bw;
+    t += sbw;
   }
 }
 static void fillRectS(Surf *s, int x, int y, byte w, byte h, byte c) {
@@ -731,9 +762,11 @@ static void renderIntro(void) {
   } else blit(&sFull, &imTarg, 0, 49, 20, M_SELF);
   surfFlush(&sFull);
 }
+volatile byte drawCount;
 static void renderMenuMain(void) {
   layoutFull((TITLE_FG << 4) | TITLE_BG);
   if (fullSame(0x1000 | (menuSelection << 4) | sequenceFrame)) return;
+  drawCount++;
   drawTitleScreen();
   blit(&sFull, &imSelector1, 0, 22 + (22 * (menuSelection - 3)), 52, M_PLUS);
   blit(&sFull, &imMainMenu, 0, 24, 54, M_ERASE);
@@ -783,9 +816,15 @@ static void renderMenuJbox(void) {
 #define FIELD_COL 2
 #define FIELD_ROW 3
 static byte drawnTile[PLAYFIELD_WIDTH][PLAYFIELD_HEIGHT];
+static signed char seenField[PLAYFIELD_WIDTH * PLAYFIELD_HEIGHT];
+static byte seenBlobFrame = 255;
+static bool fieldBehind;                                   // the last pass ran out of budget
+
 static int panelKey = -1;
 static ulong panelScore = 0xFFFFFFFF;
 static signed char panelPit[4];
+static byte panelPure[640];                               // see setPanelFrame()
+static byte panelCur = 255;
 
 static void drawTile(byte x, byte y, byte t, byte color) {
   byte col = FIELD_COL + 2 * x, row = FIELD_ROW + 2 * y;
@@ -831,7 +870,10 @@ static void layoutGame(void) {
   bitmap1x(&imGameTitle, 176, 168);
   for (byte r = 21; r < 24; r++) for (byte c = 22; c < 37; c++) cellColor(c, r, (YELLOW << 4) | BLACK);
   memset(drawnTile, 255, sizeof(drawnTile));
+  seenBlobFrame = 255;
   panelKey = -1;
+  panelCur = 255;
+  for (byte i = 0; i < 4; i++) panelPit[i] = -1;
   surfForget(&sPanel);
   memset(panelBuf, 0, 640);
   layout = LAYOUT_GAME;
@@ -854,49 +896,110 @@ static byte panelFrame(void) {
   return panel_normal[eyes[elfPausedFrame]];
 }
 
-static void decodePanel(byte f) {
-  if (panelBase[f] != 255) {
-    rleDecode(panelRle + panelOff[panelBase[f]], panelBuf, 640, false);
-    rleDecode(panelRle + panelOff[f], panelBuf, 640, true);
-  } else rleDecode(panelRle + panelOff[f], panelBuf, 640, false);
-  surfDirty(&sPanel, 0, 63);
+// panelPure holds the elf frame panelCur, without the next blobs and the score. Most frame changes stay inside one
+// key frame's family (the eyes, the nod, the pause dance): XOR out the old frame's delta and XOR in the new one,
+// which only touches the bytes that differ, and remember which rows changed.
+static byte xr0, xr1;                                      // rows touched by the last update (xr0 > xr1: none)
+static void xorMark(unsigned int i0, unsigned int i1) {
+  byte a = (byte)(i0 / 10), b = (byte)(i1 / 10);
+  if (a < xr0) xr0 = a;
+  if (b > xr1) xr1 = b;
+}
+static void rleXor(const byte *p, byte *dst) {
+  unsigned int i = 0;
+  while (i < 640) {
+    byte h = *p++;
+    byte k = h & 0x7F;
+    if (h & 0x80) {
+      byte v = *p++;
+      if (v) { xorMark(i, i + k - 1); while (k--) dst[i++] ^= v; }
+      else i += k;                                         // a run of zeroes changes nothing
+    } else {
+      xorMark(i, i + k - 1);
+      while (k--) dst[i++] ^= *p++;
+    }
+  }
+}
+static byte panelKeyOf(byte f) { return panelBase[f] == 255 ? f : panelBase[f]; }
+static void setPanelFrame(byte f) {
+  xr0 = 255; xr1 = 0;
+  if (f == panelCur) return;
+  if (panelCur != 255 && panelKeyOf(panelCur) == panelKeyOf(f)) {
+    if (panelBase[panelCur] != 255) rleXor(panelRle + panelOff[panelCur], panelPure);
+    if (panelBase[f] != 255) rleXor(panelRle + panelOff[f], panelPure);
+  } else {
+    byte k = panelKeyOf(f);
+    rleDecode(panelRle + panelOff[k], panelPure, 640, false);
+    if (k != f) rleDecode(panelRle + panelOff[f], panelPure, 640, true);
+    xr0 = 0; xr1 = 63;
+  }
+  panelCur = f;
 }
 
+// the score as ten digits, worked out again only when it changes
+static ulong digitsOf = 0xFFFFFFFF;
+static byte digits[10];
 static void scoreDigits(Surf *s, int sx, int sy) {
-  ulong v = scorePlayer;
-  byte d[10];
-  for (signed char i = 9; i >= 0; i--) { d[i] = (byte)(v % 10); v /= 10; }
-  for (byte i = 0; i < 10; i++) blit(s, &imNumbers, d[i], sx + 4 * i, sy, M_SELF);
+  if (scorePlayer != digitsOf) {
+    ulong v = scorePlayer;
+    for (signed char i = 9; i >= 0; i--) { digits[i] = (byte)(v % 10); v /= 10; }
+    digitsOf = scorePlayer;
+  }
+  for (byte i = 0; i < 10; i++) blit(s, &imNumbers, digits[i], sx + 4 * i, sy, M_SELF);
 }
 
+#define PANEL_BLOBS_Y0 4
+#define PANEL_SCORE_Y 54
 static void renderPanel(void) {
   byte f = panelFrame();
   bool paused = elfState == ELF_PAUSED;
-  int key = f | (paused ? 0x100 : 0);
-  if (key == panelKey && scorePlayer == panelScore && (paused ||
-      (panelPit[0] == randomBlobPit[0] && panelPit[1] == randomBlobPit[1] && panelPit[2] == randomBlobPit[2] && panelPit[3] == randomBlobPit[3])))
-    return;
+  setPanelFrame(f);
+  byte y0 = xr0, y1 = xr1;
+  bool pit = panelPit[0] != randomBlobPit[0] || panelPit[1] != randomBlobPit[1] || panelPit[2] != randomBlobPit[2] || panelPit[3] != randomBlobPit[3];
+  int key = paused ? 0x100 : 0;
+  if (key != panelKey) { y0 = 0; y1 = 63; }
+  if (pit && !paused) {
+    byte b1 = 16 + imBlobsBig.h - 1;
+    if (PANEL_BLOBS_Y0 < y0) y0 = PANEL_BLOBS_Y0;
+    if (b1 > y1 || y1 == 0) y1 = b1 > y1 ? b1 : y1;
+  }
+  if (scorePlayer != panelScore) {
+    if (PANEL_SCORE_Y < y0) y0 = PANEL_SCORE_Y;
+    if (PANEL_SCORE_Y + imNumbers.h - 1 > y1) y1 = PANEL_SCORE_Y + imNumbers.h - 1;
+  }
+  if (y0 > y1) return;                                     // nothing changed
   panelKey = key; panelScore = scorePlayer;
   for (byte i = 0; i < 4; i++) panelPit[i] = randomBlobPit[i];
-  decodePanel(f);
-  if (!paused) {
+  // refresh the changed rows from the pure frame, then draw the next blobs and the score over them
+  memcpy(panelBuf + y0 * 10, panelPure + y0 * 10, (y1 - y0 + 1) * 10);
+  surfDirty(&sPanel, y0, y1);
+  if (!paused && y0 < 16 + imBlobsBig.h && y1 >= PANEL_BLOBS_Y0) {
     // drawNextAndWaitingBlobs(): big at (56,4) (56,16), small at (70,10) (70,16) -> panel x - 51
     blit(&sPanel, &imBlobsBig, randomBlobPit[0], 5, 4, M_SELF);
     blit(&sPanel, &imBlobsBig, randomBlobPit[1], 5, 16, M_SELF);
     blit(&sPanel, &imBlobsSmall, randomBlobPit[2], 19, 10, M_SELF);
     blit(&sPanel, &imBlobsSmall, randomBlobPit[3], 19, 16, M_SELF);
-    slotColors(21, 4, 23, 6, blobColor[randomBlobPit[0]]);
-    slotColors(21, 7, 23, 9, blobColor[randomBlobPit[1]]);
-    slotColors(24, 5, 26, 6, blobColor[randomBlobPit[2]]);
-    slotColors(24, 7, 26, 8, blobColor[randomBlobPit[3]]);
-  } else {
+    if (pit) {
+      slotColors(21, 4, 23, 6, blobColor[randomBlobPit[0]]);
+      slotColors(21, 7, 23, 9, blobColor[randomBlobPit[1]]);
+      slotColors(24, 5, 26, 6, blobColor[randomBlobPit[2]]);
+      slotColors(24, 7, 26, 8, blobColor[randomBlobPit[3]]);
+    }
+  } else if (paused) {
     slotColors(21, 4, 26, 9, PANEL_FG);
   }
-  scoreDigits(&sPanel, 57 - 51, 54);
+  if (y1 >= PANEL_SCORE_Y) scoreDigits(&sPanel, 57 - 51, PANEL_SCORE_Y);
+  // blit marks the rows of everything it draws; only the refreshed rows can have changed
+  sPanel.y0 = y0; sPanel.y1 = y1;
   surfFlush(&sPanel);
 }
 
 static void renderField(void) {
+  // nothing to do while the pit and the blob animation stay the same (pops always redraw)
+  if (!showPop && !fieldBehind && blobFrame == seenBlobFrame && !memcmp(seenField, field, sizeof(seenField))) return;
+  memcpy(seenField, field, sizeof(seenField));
+  seenBlobFrame = blobFrame;
+  fieldBehind = true;
   byte budget = 40;                                        // tiles per frame: a blob animation step is spread over frames
   for (byte y = 0; y < PLAYFIELD_HEIGHT; y++)
     for (byte x = 0; x < PLAYFIELD_WIDTH; x++) {
@@ -911,6 +1014,7 @@ static void renderField(void) {
         drawnTile[x][y] = t;
       }
     }
+  fieldBehind = false;
 }
 
 static void sprXY(byte n, int x, int y) {
@@ -925,11 +1029,11 @@ static void renderSprites(void) {
   byte en = 0;
   // the falling blobs (drawCurrentBlobs), sprites 0..2
   if (elfState != ELF_PAUSED && gameState != STATE_GAME_OVER) {
-    byte n = 0;
-    for (byte i = 0; i < 9 && n < 3; i++) {
+    byte n = 0, ix = 0, iy = 0;
+    for (byte i = 0; i < 9 && n < 3; i++, ix == 2 ? (ix = 0, iy++) : ix++) {
       signed char t = currentBlobs[i];
       if (t <= 0) continue;
-      int gx = blobsXY[0] + (i % 3), gy = blobsXY[1] + (i / 3);
+      int gx = blobsXY[0] + ix, gy = blobsXY[1] + iy;
       SPRPTR[n] = SPR_BLOB + t * 4 + blobFrame;
       vic.spr_color[n] = blobColor[t];
       sprXY(n, 16 + gx * 16, 24 + gy * 16);
@@ -986,10 +1090,13 @@ static void renderGameOver(void) {
   for (byte r = 8; r < 14; r++) for (byte c = FIELD_COL; c < FIELD_COL + 16; c++) cellColor(c, r, (LRED << 4) | BLACK);
   for (byte r = 14; r < 17; r++) for (byte c = FIELD_COL; c < FIELD_COL + 16; c++) cellColor(c, r, (WHITE << 4) | BLACK);
   // the panel: the stressed elf, no next box and no score
-  decodePanel(panel_over[elfStressedFrame]);
+  setPanelFrame(panel_over[elfStressedFrame]);
+  memcpy(panelBuf, panelPure, 640);
+  surfDirty(&sPanel, 0, 63);
   slotColors(20, 3, 39, 18, PANEL_FG);
   surfFlush(&sPanel);
   panelKey = -1;
+  for (byte i = 0; i < 4; i++) panelPit[i] = -1;
   overDrawn = true;
 }
 
@@ -1019,6 +1126,7 @@ static void waitFrames(byte n) {
   while ((byte)(frameTick - t) < n) ;
 }
 
+volatile byte renderCount;
 int main(void) {
   __asm { sei }
   mmap_set(MMAP_NO_ROM);
@@ -1065,6 +1173,7 @@ int main(void) {
       mainGameLoop[gameState]();
     }
     render();
+    renderCount++;
   }
   return 0;
 }
