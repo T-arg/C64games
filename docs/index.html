@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C64games – TEAM a.r.g. games for the Commodore 64</title>
+<meta name="description" content="Arduboy games by TEAM a.r.g., ported to the Commodore 64 with SID music. Download the .d64 and play in VICE or on a real C64.">
+<meta property="og:title" content="C64games – TEAM a.r.g. games for the Commodore 64">
+<meta property="og:description" content="Arduboy games by TEAM a.r.g., ported to the Commodore 64 with SID music.">
+<meta property="og:image" content="screenshots/blobattack-title.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%236c5eb5'/%3E%3Crect x='2' y='2' width='12' height='12' fill='%23352879'/%3E%3Crect x='4' y='5' width='2' height='6' fill='%236c5eb5'/%3E%3C/svg%3E">
+<style>
+  /* the Commodore 64 palette (Pepto) */
+  :root {
+    --black: #000000; --white: #ffffff; --red: #68372b; --cyan: #70a4b2; --purple: #6f3d86; --green: #588d43;
+    --blue: #352879; --yellow: #b8c76f; --orange: #6f4f25; --brown: #433900; --lred: #9a6759; --dgrey: #444444;
+    --grey: #6c6c6c; --lgreen: #9ad284; --lblue: #6c5eb5; --lgrey: #959595;
+    --mono: "C64 Pro Mono", "C64 User Mono", ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--lblue); }
+  body { margin: 0; padding: clamp(14px, 4vw, 48px); color: var(--lblue); font: 16px/1.55 var(--mono); }
+  .screen { max-width: 1040px; margin: 0 auto; background: var(--blue); padding: clamp(18px, 4vw, 44px) clamp(16px, 4vw, 48px) 30px; }
+  a { color: var(--white); }
+  p, li { max-width: 62em; }
+  .up { text-transform: uppercase; letter-spacing: .04em; }
+  .w { color: var(--white); } .y { color: var(--yellow); } .c { color: var(--cyan); } .g { color: var(--lgreen); } .r { color: var(--lred); }
+  .rev { background: var(--lblue); color: var(--blue); padding: 0 .3em; }
+  h1, h2, h3 { font-family: var(--mono); font-weight: 700; text-transform: uppercase; letter-spacing: .05em; line-height: 1.25; }
+  h1 { color: var(--white); font-size: clamp(1.6rem, 5vw, 2.8rem); margin: .2em 0 .1em; }
+  h2 { color: var(--white); font-size: 1.35rem; margin: 0 0 .7em; }
+  h2::before { content: "10 "; color: var(--lblue); }
+  section { padding: 34px 0 10px; }
+
+  /* boot screen */
+  .boot { text-align: center; text-transform: uppercase; letter-spacing: .04em; margin: 0 0 1.4em; }
+  .boot p { max-width: none; margin: 0; }
+  .typed { text-transform: uppercase; white-space: pre-wrap; margin: 0; }
+  .cursor { display: inline-block; width: .62em; height: 1.05em; vertical-align: -.15em; background: var(--lblue); animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  /* loading stripes, like a tape or disk turbo loader */
+  .stripes { height: 14px; margin: 26px 0 6px;
+    background: repeating-linear-gradient(0deg, var(--red) 0 2px, var(--cyan) 2px 4px, var(--yellow) 4px 6px, var(--purple) 6px 8px, var(--lgreen) 8px 10px, var(--blue) 10px 12px);
+    animation: load .35s linear infinite; }
+  @keyframes load { to { background-position: 0 12px; } }
+
+  .lead { color: var(--white); font-size: 1.08rem; }
+
+  /* directory listing */
+  .dir { background: var(--blue); border: 2px solid var(--lblue); padding: 14px 18px; overflow-x: auto; margin: 18px 0; }
+  .dir pre { margin: 0; font: 15px/1.5 var(--mono); text-transform: uppercase; }
+  .dir a { color: var(--lblue); text-decoration: none; }
+  .dir a:hover { background: var(--lblue); color: var(--blue); }
+
+  /* buttons */
+  .btns { display: flex; flex-wrap: wrap; gap: 12px; margin: 14px 0; }
+  .btn { display: inline-block; font: 700 .95rem var(--mono); text-transform: uppercase; letter-spacing: .05em; text-decoration: none;
+    padding: 10px 16px; background: var(--lblue); color: var(--blue); border: 0; box-shadow: 4px 4px 0 var(--black); }
+  .btn:hover { background: var(--white); }
+  .btn:active { transform: translate(2px, 2px); box-shadow: 2px 2px 0 var(--black); }
+  .btn.alt { background: var(--blue); color: var(--lblue); outline: 2px solid var(--lblue); outline-offset: -2px; }
+  .btn.alt:hover { background: var(--lblue); color: var(--blue); }
+  .btn.paypal { background: #0070ba; color: #fff; }
+  .btn.coffee { background: #ffdd00; color: #111; }
+
+  /* game card */
+  .game { border: 2px solid var(--lblue); margin: 22px 0; }
+  .game .top { background: var(--lblue); color: var(--blue); padding: 6px 14px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+  .game .body { padding: 18px; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 24px; }
+  .game h3 { margin: 0 0 .4em; color: var(--white); font-size: 1.6rem; }
+  .shot { display: block; width: 100%; image-rendering: pixelated; border: 2px solid var(--black); background: var(--black); }
+  .thumbs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
+  .thumbs button { padding: 0; border: 2px solid transparent; background: none; cursor: pointer; }
+  .thumbs button[aria-pressed="true"] { border-color: var(--white); }
+  .thumbs img { display: block; width: 100%; image-rendering: pixelated; }
+  table { border-collapse: collapse; width: 100%; font-size: .92rem; margin: 10px 0; }
+  th, td { text-align: left; padding: 4px 8px 4px 0; vertical-align: top; }
+  th { color: var(--white); text-transform: uppercase; font-weight: 700; letter-spacing: .04em; border-bottom: 2px solid var(--lblue); }
+  kbd { font: inherit; color: var(--blue); background: var(--lgrey); padding: 0 .35em; box-shadow: 0 2px 0 var(--dgrey); white-space: nowrap; }
+  ul.feat { padding-left: 1.2em; margin: .4em 0; }
+  ul.feat li::marker { content: "▶ "; color: var(--lblue); }
+
+  /* steps */
+  .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+  .step { border: 2px solid var(--lblue); padding: 14px 16px; }
+  .step h3 { margin: 0 0 .4em; color: var(--yellow); font-size: 1.05rem; }
+  code, .code { font: inherit; color: var(--lgreen); }
+  pre.code { background: var(--black); color: var(--lgreen); padding: 10px 12px; overflow-x: auto; margin: 8px 0; text-transform: none; }
+
+  .soon { border: 2px dashed var(--lblue); padding: 14px 18px; }
+  footer { text-align: center; text-transform: uppercase; letter-spacing: .04em; font-size: .85rem; padding: 34px 0 6px; }
+
+  @media (max-width: 820px) {
+    .game .body, .steps { grid-template-columns: 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .stripes, .cursor { animation: none; }
+  }
+</style>
+</head>
+<body>
+<main class="screen">
+
+  <div class="boot">
+    <p>**** COMMODORE 64 BASIC V2 ****</p>
+    <p>64K RAM SYSTEM&nbsp; 38911 BASIC BYTES FREE</p>
+  </div>
+  <p class="typed" id="typed" aria-hidden="true">READY.
+LOAD"*",8,1
+
+SEARCHING FOR *
+LOADING
+READY.
+RUN</p>
+  <p class="typed" aria-hidden="true"><span class="cursor"></span></p>
+
+  <div class="stripes" aria-hidden="true"></div>
+
+  <header>
+    <h1>C64games</h1>
+    <p class="up y">TEAM a.r.g. games for the Commodore 64</p>
+    <p class="lead">Arduboy games by TEAM a.r.g., ported to the Commodore 64. They run the original game code, with
+      the graphics redrawn for the VIC-II and the music played on the SID. Download the disk image and play it in an emulator or on a real C64.</p>
+    <div class="btns">
+      <a class="btn" href="#games">Games</a>
+      <a class="btn alt" href="#play">How to play</a>
+      <a class="btn alt" href="https://github.com/T-arg/C64games">Source on GitHub</a>
+    </div>
+  </header>
+
+  <div class="dir" aria-label="Disk directory">
+<pre><span class="rev">0 "TEAM A.R.G. C64 " TA 2A</span>
+149  <a href="#blobattack">"BLOBATTACK"</a>       PRG
+<span class="w">  ?  "MORE SOON..."     DEL</span>
+515 BLOCKS FREE.
+READY.</pre>
+  </div>
+
+  <section id="games">
+    <h2>The games</h2>
+
+    <article class="game" id="blobattack">
+      <div class="top"><span>Blob Attack</span><span>Puzzle · 1 player · SID music</span></div>
+      <div class="body">
+        <div>
+          <img class="shot" id="shot-blob" src="screenshots/blobattack-title.png" alt="Blob Attack title screen on the C64" width="688" height="448">
+          <div class="thumbs" role="group" aria-label="Screenshots">
+            <button aria-pressed="true" data-src="screenshots/blobattack-title.png" data-alt="Blob Attack title screen"><img src="screenshots/blobattack-title.png" alt="Title"></button>
+            <button aria-pressed="false" data-src="screenshots/blobattack-play.png" data-alt="Blob Attack while playing"><img src="screenshots/blobattack-play.png" alt="Playing"></button>
+            <button aria-pressed="false" data-src="screenshots/blobattack-pause.png" data-alt="Blob Attack paused"><img src="screenshots/blobattack-pause.png" alt="Pause"></button>
+            <button aria-pressed="false" data-src="screenshots/blobattack-gameover.png" data-alt="Blob Attack game over"><img src="screenshots/blobattack-gameover.png" alt="Game over"></button>
+          </div>
+        </div>
+        <div>
+          <h3>Blob Attack</h3>
+          <p>Blobs drop into the pit in pairs. Turn them, move them and line up four or more of the same colour to pop them. Pops that set off more pops give a chain bonus, and the elf next to the pit cheers you on, or panics.</p>
+          <ul class="feat">
+            <li>Each blob type in its own colour</li>
+            <li>The original Blob Attack songs and sound effects on the SID</li>
+            <li>The full menu: play, info, sound settings and the jukebox</li>
+          </ul>
+          <table>
+            <tr><th></th><th>Joystick</th><th>Keyboard</th></tr>
+            <tr><td>Move</td><td>left / right</td><td><kbd>A</kbd> <kbd>D</kbd> or cursor keys</td></tr>
+            <tr><td>Drop</td><td>down</td><td><kbd>S</kbd> or cursor down</td></tr>
+            <tr><td>Turn</td><td>fire</td><td><kbd>X</kbd> <kbd>Z</kbd> <kbd>SPACE</kbd></td></tr>
+            <tr><td>Pause</td><td>up</td><td><kbd>P</kbd></td></tr>
+          </table>
+          <div class="btns">
+            <a class="btn" href="https://github.com/T-arg/C64games/raw/main/BlobAttack/blobattack.d64">Download .d64</a>
+            <a class="btn alt" href="https://github.com/T-arg/C64games/raw/main/BlobAttack/blobattack.prg">.prg</a>
+            <a class="btn alt" href="https://t-arg.github.io/ID-28-Blob-Attack/">Original game ↗</a>
+          </div>
+        </div>
+      </div>
+    </article>
+
+    <div class="soon">
+      <p class="up y" style="margin:0 0 .3em">More games are on their way</p>
+      <p style="margin:0">TEAM a.r.g. made <a href="https://t-arg.github.io/">a lot of Arduboy games</a>. More of them will come to the C64. Watch the <a href="https://github.com/T-arg/C64games">GitHub repository</a> to see them first.</p>
+    </div>
+  </section>
+
+  <section id="play">
+    <h2>How to play</h2>
+    <div class="steps">
+      <div class="step">
+        <h3>1. Get an emulator</h3>
+        <p>Install <a href="https://vice-emu.sourceforge.io/">VICE</a>. It's free and runs on macOS, Windows and Linux. On a Mac, take the GTK3 version.</p>
+      </div>
+      <div class="step">
+        <h3>2. Download a game</h3>
+        <p>Download the <span class="w">.d64</span> disk image of the game above.</p>
+      </div>
+      <div class="step">
+        <h3>3. Drag and drop</h3>
+        <p>Start <span class="w">x64sc</span> and drag the .d64 onto its window. The game loads and starts by itself.</p>
+      </div>
+    </div>
+    <p><span class="w">On a real C64:</span> copy the .d64 to an SD2IEC, a 1541 Ultimate or a Kung Fu Flash, or write it to a floppy, and type:</p>
+    <pre class="code">LOAD"*",8,1
+RUN</pre>
+    <p>The games are made for PAL machines.</p>
+  </section>
+
+  <section id="support">
+    <h2>Support</h2>
+    <p>The games are free and open source. If they made you smile, you can buy TEAM a.r.g. a coffee.</p>
+    <div class="btns">
+      <a class="btn paypal" href="https://paypal.me/TEAMargJO3RI">PayPal</a>
+      <a class="btn coffee" href="https://buymeacoffee.com/TEAMarg">☕ Buy me a coffee</a>
+    </div>
+    <p>Got an OpenWrt router? The same games also run in its terminal: <a href="https://t-arg.github.io/openWRTgames/">openWRTgames</a>.</p>
+  </section>
+
+  <footer>
+    <p>Games by <a href="https://t-arg.github.io/">TEAM a.r.g.</a> · MIT license · Built with <a href="https://github.com/drmortalwombat/oscar64">Oscar64</a></p>
+    <p>READY.<span class="cursor" aria-hidden="true"></span></p>
+  </footer>
+</main>
+
+<script>
+  // screenshot switcher
+  document.querySelectorAll('.thumbs').forEach(function (group) {
+    var big = group.parentElement.querySelector('.shot');
+    group.querySelectorAll('button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        big.src = b.dataset.src; big.alt = b.dataset.alt;
+        group.querySelectorAll('button').forEach(function (o) { o.setAttribute('aria-pressed', o === b ? 'true' : 'false'); });
+      });
+    });
+  });
+
+  // type the boot text, unless the visitor prefers less motion
+  (function () {
+    var el = document.getElementById('typed');
+    if (!el || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    var full = el.textContent, i = 0;
+    el.textContent = '';
+    (function step() {
+      el.textContent = full.slice(0, ++i);
+      if (i < full.length) setTimeout(step, full[i - 1] === '\n' ? 260 : 45);
+    })();
+  })();
+</script>
+</body>
+</html>
